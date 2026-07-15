@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="gl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>¿Que tempo vai facer?</title>
+<style>
+  /* Paleta "orballo": grises de niebla atlántica, azul pizarra y un toque de toxo en flor */
+  :root{
+    --neboa:#e9ecec;       /* fondo: niebla */
+    --pizarra:#2f3e46;     /* texto principal */
+    --lousa:#52616b;       /* texto secundario */
+    --toxo:#e8b830;        /* acento: flor de toxo */
+    --atlantico:#4a7c8c;   /* azul del mar */
+    --blanco:#f8f9f8;
+    --error:#b3543f;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--neboa);color:var(--pizarra);
+    font-family:Georgia,'Times New Roman',serif;
+    min-height:100vh;display:flex;flex-direction:column;align-items:center;
+    padding:2.5rem 1rem;
+  }
+  .mono{font-family:'Courier New',monospace}
+  header{max-width:720px;width:100%;margin-bottom:2rem}
+  h1{font-size:2.1rem;font-weight:normal;line-height:1.15}
+  h1 b{color:var(--atlantico);font-weight:normal;font-style:italic}
+  .sub{font-size:.8rem;color:var(--lousa);margin-top:.5rem;font-family:'Courier New',monospace}
+
+  .tarjeta{
+    background:var(--blanco);max-width:720px;width:100%;
+    border:1px solid #cfd6d6;border-radius:10px;
+    padding:1.75rem;margin-bottom:1.25rem;
+  }
+  label{font-family:'Courier New',monospace;font-size:.8rem;color:var(--lousa);display:block;margin-bottom:.4rem}
+  select{
+    width:100%;padding:.7rem;font-size:1rem;font-family:Georgia,serif;
+    border:1px solid #b8c2c2;border-radius:6px;background:var(--blanco);color:var(--pizarra);
+  }
+  select:focus{outline:2px solid var(--atlantico)}
+
+  #cargando{display:none;text-align:center;padding:2.5rem 1rem;color:var(--lousa)}
+  #cargando .mensaje{font-style:italic}
+  .gota{display:inline-block;width:10px;height:10px;border-radius:50% 50% 50% 0;
+        background:var(--atlantico);transform:rotate(-45deg);margin-right:.6rem;
+        animation:caer 1s ease-in-out infinite}
+  @keyframes caer{0%,100%{transform:rotate(-45deg) translateY(0)}50%{transform:rotate(-45deg) translateY(6px)}}
+  @media (prefers-reduced-motion:reduce){.gota{animation:none}}
+
+  #resultado{display:none}
+  .principal{display:flex;align-items:baseline;gap:1.5rem;flex-wrap:wrap}
+  .grados{font-size:4.5rem;color:var(--atlantico);line-height:1}
+  .grados small{font-size:1.6rem;color:var(--lousa)}
+  .contexto{color:var(--lousa);font-size:.95rem;line-height:1.5}
+  .contexto b{color:var(--pizarra);font-weight:normal}
+
+  .metricas{display:flex;gap:1.5rem;flex-wrap:wrap;margin-top:1.4rem;padding-top:1.2rem;border-top:1px dashed #cfd6d6}
+  .metrica{font-family:'Courier New',monospace;font-size:.8rem;color:var(--lousa)}
+  .metrica b{display:block;font-size:1.25rem;color:var(--pizarra);font-weight:normal}
+  .metrica.mejor b{color:var(--toxo)}
+
+  h2{font-size:1rem;font-weight:normal;font-family:'Courier New',monospace;color:var(--lousa);margin-bottom:.8rem}
+  svg{width:100%;height:auto;display:block}
+  .leyenda{font-family:'Courier New',monospace;font-size:.75rem;color:var(--lousa);margin-top:.5rem;display:flex;gap:1.25rem}
+  .leyenda i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:.35rem}
+
+  .importancia li{font-family:'Courier New',monospace;font-size:.8rem;color:var(--lousa);
+                  list-style:none;margin:.3rem 0;display:flex;align-items:center;gap:.6rem}
+  .importancia .barra{height:8px;background:var(--atlantico);border-radius:4px;opacity:.75}
+
+  #error{display:none;color:var(--error);font-family:'Courier New',monospace;font-size:.85rem;
+         background:#f6e8e4;border:1px solid #e0c4bb;border-radius:8px;padding:1rem;max-width:720px;width:100%}
+  button{font-family:'Courier New',monospace;font-size:.8rem;background:none;
+         border:1px solid var(--lousa);color:var(--lousa);padding:.35rem .8rem;border-radius:5px;cursor:pointer}
+  button:hover,button:focus-visible{border-color:var(--atlantico);color:var(--atlantico);outline:none}
+  footer{margin-top:1rem;font-family:'Courier New',monospace;font-size:.72rem;color:#8a9797;max-width:720px;text-align:center;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <h1>¿Que tempo <b>vai facer</b>?</h1>
+  <p class="sub">predicción de temperatura con ML sobre datos abiertos de MeteoGalicia · gradient boosting vs. baseline de persistencia</p>
+</header>
+
+<div class="tarjeta">
+  <label for="estacion">estación meteorolóxica</label>
+  <select id="estacion"><option>cargando estaciones…</option></select>
+</div>
+
+<div id="error" role="alert"></div>
+
+<div class="tarjeta" id="cargando">
+  <span class="gota"></span><span class="mensaje">descargando 2 años de histórico y entrenando el modelo… (~30 s la primera vez)</span>
+</div>
+
+<div id="resultado">
+  <div class="tarjeta">
+    <div class="principal">
+      <div class="grados"><span id="pred">–</span><small> °C</small></div>
+      <div class="contexto">
+        temperatura media prevista para <b>mañana</b><br>
+        hoy (<span id="fechaBase" class="mono"></span>) la media fue de <b><span id="hoy">–</span> °C</b>
+      </div>
+    </div>
+    <div class="metricas">
+      <div class="metrica mejor"><b id="mejora">–</b>mejora sobre "mañana = hoy"</div>
+      <div class="metrica"><b id="maeModelo">–</b>MAE del modelo (°C)</div>
+      <div class="metrica"><b id="maePersistencia">–</b>MAE persistencia (°C)</div>
+      <div class="metrica"><button id="reentrenar">reentrenar ↻</button></div>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h2>predicción vs. realidad · últimos 30 días del conjunto de test</h2>
+    <svg id="grafica" viewBox="0 0 660 240" role="img" aria-label="Gráfica de predicción frente a temperatura real"></svg>
+    <div class="leyenda">
+      <span><i style="background:#4a7c8c"></i>real</span>
+      <span><i style="background:#e8b830"></i>predicción del modelo</span>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h2>qué mira el modelo · importancia de features</h2>
+    <ul class="importancia" id="importancia"></ul>
+  </div>
+</div>
+
+<footer>
+  datos: MeteoGalicia (Xunta de Galicia) · el modelo se entrena bajo demanda por estación y se cachea 24 h ·
+  proyecto de <a href="https://miguelbastos.vercel.app" style="color:var(--atlantico)">miguel bastos</a>
+</footer>
+
+<script>
+const API = 'http://localhost:8000';
+const $ = id => document.getElementById(id);
+
+const nombresFeature = f => f
+  .replace('TA_AVG_1.5m','temp. media').replace('TA_MAX_1.5m','temp. máx.')
+  .replace('TA_MIN_1.5m','temp. mín.').replace('PP_SUM_1.5m','lluvia')
+  .replace('HR_AVG_1.5m','humedad').replace('VV_AVG_2m','viento')
+  .replace('_lag1',' (ayer)').replace('_lag2',' (hace 2 días)').replace('_lag7',' (hace 7 días)')
+  .replace('media_7d','media semanal').replace('sin_anual','estación del año (sen)')
+  .replace('cos_anual','estación del año (cos)');
+
+function mostrarError(msg){
+  $('error').textContent = msg;
+  $('error').style.display = 'block';
+  $('cargando').style.display = 'none';
+}
+
+async function cargarEstaciones(){
+  try{
+    const resp = await fetch(API + '/estaciones');
+    if(!resp.ok) throw new Error((await resp.json()).detail || resp.status);
+    const lista = await resp.json();
+    const sel = $('estacion');
+    sel.innerHTML = '<option value="">— elige una estación —</option>';
+    for(const e of lista){
+      const op = document.createElement('option');
+      op.value = e.id;
+      op.textContent = e.nombre + (e.concello ? ` (${e.concello})` : '');
+      sel.appendChild(op);
+    }
+  }catch(err){ mostrarError('No pude cargar las estaciones: ' + err.message + ' — ¿está la API corriendo en el puerto 8000?'); }
+}
+
+function dibujarGrafica(fechas, real, pred){
+  const svg = $('grafica');
+  const W=660, H=240, m={t:14, r:12, b:26, l:34};
+  const todos = real.concat(pred);
+  const min = Math.floor(Math.min(...todos))-1, max = Math.ceil(Math.max(...todos))+1;
+  const x = i => m.l + i*(W-m.l-m.r)/(fechas.length-1||1);
+  const y = v => H-m.b - (v-min)*(H-m.t-m.b)/(max-min||1);
+  const linea = serie => serie.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  let ejes = '';
+  for(let t=min; t<=max; t+=Math.ceil((max-min)/5)){
+    ejes += `<line x1="${m.l}" y1="${y(t)}" x2="${W-m.r}" y2="${y(t)}" stroke="#dfe5e5"/>`
+          + `<text x="${m.l-6}" y="${y(t)+3}" text-anchor="end" font-size="9" fill="#8a9797" font-family="Courier New">${t}°</text>`;
+  }
+  const et = i => `<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="9" fill="#8a9797" font-family="Courier New">${fechas[i].slice(5)}</text>`;
+  svg.innerHTML = ejes
+    + `<path d="${linea(real)}" fill="none" stroke="#4a7c8c" stroke-width="2.2"/>`
+    + `<path d="${linea(pred)}" fill="none" stroke="#e8b830" stroke-width="2.2" stroke-dasharray="5 4"/>`
+    + et(0) + et(Math.floor(fechas.length/2)) + et(fechas.length-1);
+}
+
+async function predecir(id, forzar=false){
+  $('error').style.display='none';
+  $('resultado').style.display='none';
+  $('cargando').style.display='block';
+  try{
+    const resp = await fetch(`${API}/prediccion/${id}${forzar?'?forzar=true':''}`);
+    if(!resp.ok) throw new Error((await resp.json()).detail || 'error '+resp.status);
+    const d = await resp.json();
+    $('pred').textContent = d.prediccion_manana;
+    $('hoy').textContent = d.hoy;
+    $('fechaBase').textContent = d.fecha_base;
+    $('mejora').textContent = (d.mejora_pct>0?'+':'') + d.mejora_pct + '%';
+    $('maeModelo').textContent = d.mae_modelo;
+    $('maePersistencia').textContent = d.mae_persistencia;
+    dibujarGrafica(d.test_fechas, d.test_real, d.test_pred);
+    const ul = $('importancia'); ul.innerHTML='';
+    const maxPeso = d.importancia[0]?.peso || 1;
+    for(const f of d.importancia){
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="barra" style="width:${(f.peso/maxPeso*140).toFixed(0)}px"></span>`
+                   + `${nombresFeature(f.feature)} · ${f.peso}`;
+      ul.appendChild(li);
+    }
+    $('cargando').style.display='none';
+    $('resultado').style.display='block';
+  }catch(err){ mostrarError(err.message); }
+}
+
+$('estacion').addEventListener('change', e => e.target.value && predecir(e.target.value));
+$('reentrenar').addEventListener('click', () => {
+  const id = $('estacion').value;
+  if(id) predecir(id, true);
+});
+cargarEstaciones();
+</script>
+</body>
+</html>
