@@ -43,6 +43,13 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
 # ---------------- estaciones ----------------
 _cache_estaciones: list[dict] | None = None
 
+@app.get("/")
+def raiz():
+    return {
+        "proyecto": "¿Que tempo vai facer?",
+        "docs": "/docs",
+        "autor": "https://miguelbastos.vercel.app",
+    }
 
 def _extraer_estaciones(datos) -> list[dict]:
     """El JSON de MeteoGalicia puede variar de forma; buscamos de forma defensiva
