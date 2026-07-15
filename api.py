@@ -166,6 +166,13 @@ def entrenar_o_cargar(id_est: str) -> dict:
     modelo.fit(train[features], train["y"])
     pred_test = modelo.predict(test[features])
 
+    # curva de aprendizaje: MAE en test tras cada etapa del boosting (muestreada cada 10 árboles)
+    curva_arboles, curva_mae = [], []
+    for i, pred_etapa in enumerate(modelo.staged_predict(test[features]), start=1):
+        if i % 10 == 0 or i == 1:
+            curva_arboles.append(i)
+            curva_mae.append(round(float(mean_absolute_error(test["y"], pred_etapa)), 3))
+
     mae_modelo = float(mean_absolute_error(test["y"], pred_test))
     mae_persistencia = float(mean_absolute_error(test["y"], test[OBJETIVO]))
     importancia = sorted(zip(features, modelo.feature_importances_), key=lambda t: -t[1])[:6]
@@ -178,6 +185,8 @@ def entrenar_o_cargar(id_est: str) -> dict:
         "importancia": [{"feature": f, "peso": round(float(p), 3)} for f, p in importancia],
         "dias_entrenamiento": len(train),
         "dias_test": len(test),
+        "curva_arboles": curva_arboles,
+        "curva_mae": curva_mae,
         # test reciente para la gráfica predicción vs. real
         "test_fechas": [d.strftime("%Y-%m-%d") for d in test.index[-30:]],
         "test_real": [round(float(v), 1) for v in test["y"].iloc[-30:]],
@@ -211,6 +220,8 @@ def prediccion(id_est: str, forzar: bool = False):
         "mae_persistencia": paquete["mae_persistencia"],
         "mejora_pct": round((1 - paquete["mae_modelo"] / paquete["mae_persistencia"]) * 100, 1),
         "importancia": paquete["importancia"],
+        "curva_arboles": paquete["curva_arboles"],
+        "curva_mae": paquete["curva_mae"],
         "test_fechas": paquete["test_fechas"],
         "test_real": paquete["test_real"],
         "test_pred": paquete["test_pred"],
