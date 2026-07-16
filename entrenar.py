@@ -15,7 +15,7 @@ OBJETIVO = "TA_AVG_1.5m"
 
 
 def preparar(csv: str = "historico.csv") -> pd.DataFrame:
-    df = pd.read_csv(csv, parse_dates=["fecha"], dayfirst=True)
+    df = pd.read_csv(csv, parse_dates=["fecha"])
     df = df.sort_values("fecha").set_index("fecha")
     df = df.apply(pd.to_numeric, errors="coerce").interpolate(limit=3)
 

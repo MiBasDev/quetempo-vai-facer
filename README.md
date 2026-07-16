@@ -2,6 +2,15 @@
 
 Predicción de la temperatura media de mañana en una estación de **MeteoGalicia** usando su API de datos abiertos. Datos locales = proyecto diferencial: nadie más en la pila de CVs tiene este.
 
+## Estructura del proyecto
+
+- `entrenar.py` + `historico.csv` — el experimento original (v1): entrena el
+  modelo en local y lo evalúa contra el baseline de persistencia por terminal.
+  El CSV es una muestra real de MeteoGalicia para que funcione al clonar.
+- `obtener_datos.py` — descarga el histórico de cualquier estación al CSV.
+- `api.py` + `web/` — la evolución: API FastAPI que entrena bajo demanda por
+  estación y retransmite el entrenamiento en directo (SSE) a la web.
+
 ## Pipeline
 1. `obtener_datos.py` — descarga N días de histórico diario de una estación (temperatura, lluvia, humedad, viento).
 2. `entrenar.py` — features de retardo (lags 1/2/7 días), media móvil y estacionalidad anual (seno/coseno) → Gradient Boosting.
