@@ -4,6 +4,7 @@ API de ¿Que tempo vai facer? — sirve a la UI web.
 Endpoints:
   GET /estaciones           lista de estaciones de MeteoGalicia (cacheada)
   GET /prediccion/{id}      entrena (o carga de caché) el modelo y predice mañana
+  GET /entrenar/{id}        lo mismo pero en directo (SSE): emite el progreso árbol a árbol
   GET /historico/{id}       últimos 30 días de temperatura para la gráfica
 
 Los modelos se cachean en modelos/{id}.joblib con sus métricas; el histórico
@@ -23,6 +24,7 @@ import pandas as pd
 import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
@@ -125,7 +127,13 @@ def descargar_historico(id_est: str) -> pd.DataFrame:
         raise HTTPException(502, "MeteoGalicia no devolvió datos para esa estación")
 
     df = pd.DataFrame(filas)
-    df["fecha"] = pd.to_datetime(df["fecha"], dayfirst=True, format="mixed", errors="coerce")
+    # MeteoGalicia devuelve fechas ISO (AAAA-MM-DD). ¡Ojo!: dayfirst=True sobre
+    # fechas ISO ambiguas las interpreta como año-DÍA-mes (2026-06-12 → 6 dic).
+    # Probamos ISO primero y solo caemos a dd/mm si la API cambiara de formato.
+    fechas = pd.to_datetime(df["fecha"], format="ISO8601", errors="coerce")
+    if fechas.isna().mean() > 0.5:
+        fechas = pd.to_datetime(df["fecha"], dayfirst=True, format="mixed", errors="coerce")
+    df["fecha"] = fechas
     df = df.dropna(subset=["fecha"]).sort_values("fecha").set_index("fecha")
     df = df.apply(pd.to_numeric, errors="coerce")
     # -9999 es el "sin dato" de MeteoGalicia
@@ -150,31 +158,80 @@ def preparar(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return df.dropna(subset=features + ["y"], how="any"), features
 
 
-def entrenar_o_cargar(id_est: str) -> dict:
-    ruta = Path(f"modelos/{id_est}.joblib")
-    if ruta.exists() and time.time() - ruta.stat().st_mtime < CADUCIDAD_MODELO_H * 3600:
-        return joblib.load(ruta)
+TOTAL_ARBOLES = 300
+PASO_ARBOLES = 10  # árboles por tanda: cada tanda emite un evento de progreso
 
+
+def _respuesta(id_est: str, paquete: dict) -> dict:
+    """Construye el JSON final (predicción de mañana + métricas del paquete)."""
+    csv = Path(f"data/{id_est}.csv")
+    if not csv.exists():
+        descargar_historico(id_est)
+    df = pd.read_csv(csv, parse_dates=["fecha"], index_col="fecha")
+    listo, _ = preparar(df)
+    ultimo = listo.iloc[[-1]]
+    pred = float(paquete["modelo"].predict(ultimo[paquete["features"]])[0])
+    return {
+        "estacion": id_est,
+        "prediccion_manana": round(pred, 1),
+        "hoy": round(float(ultimo[OBJETIVO].iloc[0]), 1),
+        "fecha_base": ultimo.index[0].strftime("%Y-%m-%d"),
+        "mae_modelo": paquete["mae_modelo"],
+        "mae_persistencia": paquete["mae_persistencia"],
+        "mejora_pct": round((1 - paquete["mae_modelo"] / paquete["mae_persistencia"]) * 100, 1),
+        "importancia": paquete["importancia"],
+        "curva_arboles": paquete["curva_arboles"],
+        "curva_mae": paquete["curva_mae"],
+        "test_fechas": paquete["test_fechas"],
+        "test_real": paquete["test_real"],
+        "test_pred": paquete["test_pred"],
+    }
+
+
+def _entrenar_generador(id_est: str, forzar: bool = False):
+    """Entrena por tandas (warm_start) y va emitiendo eventos de progreso.
+
+    El último evento siempre es {"fase": "fin", ...respuesta completa...}.
+    La curva de aprendizaje sale del propio entrenamiento incremental."""
+    ruta = Path(f"modelos/{id_est}.joblib")
+    if forzar:
+        ruta.unlink(missing_ok=True)
+    if ruta.exists() and time.time() - ruta.stat().st_mtime < CADUCIDAD_MODELO_H * 3600:
+        yield {"fase": "cache"}
+        yield {"fase": "fin", **_respuesta(id_est, joblib.load(ruta))}
+        return
+
+    yield {"fase": "descarga"}
     df = descargar_historico(id_est)
+    yield {"fase": "features", "dias": int(len(df))}
     listo, features = preparar(df)
     if len(listo) < 120:
         raise HTTPException(422, f"Histórico insuficiente ({len(listo)} días útiles); elige otra estación")
 
     corte = int(len(listo) * 0.8)
     train, test = listo.iloc[:corte], listo.iloc[corte:]
-    modelo = GradientBoostingRegressor(n_estimators=300, max_depth=3, learning_rate=0.05)
-    modelo.fit(train[features], train["y"])
-    pred_test = modelo.predict(test[features])
-
-    # curva de aprendizaje: MAE en test tras cada etapa del boosting (muestreada cada 10 árboles)
-    curva_arboles, curva_mae = [], []
-    for i, pred_etapa in enumerate(modelo.staged_predict(test[features]), start=1):
-        if i % 10 == 0 or i == 1:
-            curva_arboles.append(i)
-            curva_mae.append(round(float(mean_absolute_error(test["y"], pred_etapa)), 3))
-
-    mae_modelo = float(mean_absolute_error(test["y"], pred_test))
     mae_persistencia = float(mean_absolute_error(test["y"], test[OBJETIVO]))
+    yield {
+        "fase": "inicio_entrenamiento",
+        "dias_train": int(len(train)),
+        "dias_test": int(len(test)),
+        "mae_persistencia": round(mae_persistencia, 2),
+        "total": TOTAL_ARBOLES,
+    }
+
+    curva_arboles, curva_mae = [], []
+    modelo = GradientBoostingRegressor(n_estimators=PASO_ARBOLES, max_depth=3,
+                                       learning_rate=0.05, warm_start=True)
+    for n in range(PASO_ARBOLES, TOTAL_ARBOLES + 1, PASO_ARBOLES):
+        modelo.n_estimators = n
+        modelo.fit(train[features], train["y"])  # warm_start: solo añade árboles nuevos
+        mae_n = float(mean_absolute_error(test["y"], modelo.predict(test[features])))
+        curva_arboles.append(n)
+        curva_mae.append(round(mae_n, 3))
+        yield {"fase": "entrenando", "arboles": n, "total": TOTAL_ARBOLES, "mae": round(mae_n, 3)}
+
+    pred_test = modelo.predict(test[features])
+    mae_modelo = float(mean_absolute_error(test["y"], pred_test))
     importancia = sorted(zip(features, modelo.feature_importances_), key=lambda t: -t[1])[:6]
 
     paquete = {
@@ -193,39 +250,34 @@ def entrenar_o_cargar(id_est: str) -> dict:
         "test_pred": [round(float(v), 1) for v in pred_test[-30:]],
     }
     joblib.dump(paquete, ruta)
-    return paquete
+    yield {"fase": "fin", **_respuesta(id_est, paquete)}
 
 
 # ---------------- endpoints principales ----------------
 @app.get("/prediccion/{id_est}")
 def prediccion(id_est: str, forzar: bool = False):
-    if forzar:
-        Path(f"modelos/{id_est}.joblib").unlink(missing_ok=True)
-    paquete = entrenar_o_cargar(id_est)
+    """Versión clásica (sin streaming): consume el generador y devuelve el final."""
+    for evento in _entrenar_generador(id_est, forzar):
+        if evento["fase"] == "fin":
+            return {k: v for k, v in evento.items() if k != "fase"}
+    raise HTTPException(500, "El entrenamiento no llegó a completarse")
 
-    csv = Path(f"data/{id_est}.csv")
-    if not csv.exists():
-        descargar_historico(id_est)
-    df = pd.read_csv(csv, parse_dates=["fecha"], index_col="fecha")
-    listo, features = preparar(df)
-    ultimo = listo.iloc[[-1]]
-    pred = float(paquete["modelo"].predict(ultimo[paquete["features"]])[0])
 
-    return {
-        "estacion": id_est,
-        "prediccion_manana": round(pred, 1),
-        "hoy": round(float(ultimo[OBJETIVO].iloc[0]), 1),
-        "fecha_base": ultimo.index[0].strftime("%Y-%m-%d"),
-        "mae_modelo": paquete["mae_modelo"],
-        "mae_persistencia": paquete["mae_persistencia"],
-        "mejora_pct": round((1 - paquete["mae_modelo"] / paquete["mae_persistencia"]) * 100, 1),
-        "importancia": paquete["importancia"],
-        "curva_arboles": paquete["curva_arboles"],
-        "curva_mae": paquete["curva_mae"],
-        "test_fechas": paquete["test_fechas"],
-        "test_real": paquete["test_real"],
-        "test_pred": paquete["test_pred"],
-    }
+@app.get("/entrenar/{id_est}")
+def entrenar_en_vivo(id_est: str, forzar: bool = False):
+    """Entrenamiento en directo vía Server-Sent Events: la web ve el modelo aprender."""
+    def flujo():
+        try:
+            for evento in _entrenar_generador(id_est, forzar):
+                yield f"data: {json.dumps(evento)}\n\n"
+        except HTTPException as exc:
+            yield f"data: {json.dumps({'fase': 'error', 'detalle': exc.detail})}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            yield f"data: {json.dumps({'fase': 'error', 'detalle': str(exc)})}\n\n"
+
+    return StreamingResponse(flujo(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
 
 
 @app.get("/historico/{id_est}")

@@ -91,7 +91,20 @@
 <div id="error" role="alert"></div>
 
 <div class="tarjeta" id="cargando">
-  <span class="gota"></span><span class="mensaje">descargando 2 años de histórico y entrenando el modelo… (~30 s la primera vez)</span>
+  <span class="gota"></span><span class="mensaje" id="mensajeCarga">conectando con la API…</span>
+</div>
+
+<div class="tarjeta" id="entrenamiento" style="display:none">
+  <h2>entrenando en directo · MAE en test según nº de árboles del boosting</h2>
+  <p class="mono" id="fase" style="font-size:.8rem;color:var(--lousa);margin-bottom:.5rem">&nbsp;</p>
+  <div style="height:6px;background:#dfe5e5;border-radius:3px;margin-bottom:1rem">
+    <div id="barra" style="height:6px;width:0%;background:var(--atlantico);border-radius:3px;transition:width .25s"></div>
+  </div>
+  <svg id="curvaVivo" viewBox="0 0 660 200" role="img" aria-label="Curva de aprendizaje en directo"></svg>
+  <div class="leyenda">
+    <span><i style="background:#4a7c8c"></i>MAE del modelo</span>
+    <span><i style="background:#e8b830;height:1px;border-top:2px dashed #e8b830"></i>baseline persistencia</span>
+  </div>
 </div>
 
 <div id="resultado">
@@ -194,8 +207,9 @@ function dibujarGrafica(fechas, real, pred){
     + et(0) + et(Math.floor(fechas.length/2)) + et(fechas.length-1);
 }
 
-function dibujarCurva(arboles, mae, persistencia){
-  const svg = $('curva');
+function dibujarCurva(arboles, mae, persistencia, svgId='curva'){
+  const svg = $(svgId);
+  if(arboles.length < 2) return;
   const W=660, H=200, m={t:12, r:12, b:26, l:40};
   const todos = mae.concat([persistencia]);
   const min = Math.min(...todos)*0.95, max = Math.max(...todos)*1.05;
@@ -215,34 +229,88 @@ function dibujarCurva(arboles, mae, persistencia){
     + et(0) + et(Math.floor(arboles.length/2)) + et(arboles.length-1);
 }
 
-async function predecir(id, forzar=false){
+function pintarResultado(d){
+  $('pred').textContent = d.prediccion_manana;
+  $('hoy').textContent = d.hoy;
+  $('fechaBase').textContent = d.fecha_base;
+  $('mejora').textContent = (d.mejora_pct>0?'+':'') + d.mejora_pct + '%';
+  $('maeModelo').textContent = d.mae_modelo;
+  $('maePersistencia').textContent = d.mae_persistencia;
+  dibujarGrafica(d.test_fechas, d.test_real, d.test_pred);
+  $('banda').textContent = d.mae_modelo;
+  dibujarCurva(d.curva_arboles, d.curva_mae, d.mae_persistencia);
+  const ul = $('importancia'); ul.innerHTML='';
+  const maxPeso = d.importancia[0]?.peso || 1;
+  for(const f of d.importancia){
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="barra" style="width:${(f.peso/maxPeso*140).toFixed(0)}px"></span>`
+                 + `${nombresFeature(f.feature)} · ${f.peso}`;
+    ul.appendChild(li);
+  }
+  $('cargando').style.display='none';
+  $('entrenamiento').style.display='none';
+  $('resultado').style.display='block';
+}
+
+function predecir(id, forzar=false){
   $('error').style.display='none';
   $('resultado').style.display='none';
+  $('entrenamiento').style.display='none';
   $('cargando').style.display='block';
-  try{
-    const resp = await fetch(`${API}/prediccion/${id}${forzar?'?forzar=true':''}`);
-    if(!resp.ok) throw new Error((await resp.json()).detail || 'error '+resp.status);
-    const d = await resp.json();
-    $('pred').textContent = d.prediccion_manana;
-    $('hoy').textContent = d.hoy;
-    $('fechaBase').textContent = d.fecha_base;
-    $('mejora').textContent = (d.mejora_pct>0?'+':'') + d.mejora_pct + '%';
-    $('maeModelo').textContent = d.mae_modelo;
-    $('maePersistencia').textContent = d.mae_persistencia;
-    dibujarGrafica(d.test_fechas, d.test_real, d.test_pred);
-    $('banda').textContent = d.mae_modelo;
-    dibujarCurva(d.curva_arboles, d.curva_mae, d.mae_persistencia);
-    const ul = $('importancia'); ul.innerHTML='';
-    const maxPeso = d.importancia[0]?.peso || 1;
-    for(const f of d.importancia){
-      const li = document.createElement('li');
-      li.innerHTML = `<span class="barra" style="width:${(f.peso/maxPeso*140).toFixed(0)}px"></span>`
-                   + `${nombresFeature(f.feature)} · ${f.peso}`;
-      ul.appendChild(li);
+  $('mensajeCarga').textContent = 'conectando con la API… (si el servidor estaba dormido, ~1 min)';
+  $('barra').style.width = '0%';
+  $('curvaVivo').innerHTML = '';
+
+  const viva = {arboles: [], mae: [], persistencia: null};
+  let terminado = false;
+  const es = new EventSource(`${API}/entrenar/${id}${forzar?'?forzar=true':''}`);
+
+  es.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    switch(d.fase){
+      case 'cache':
+        $('mensajeCarga').textContent = 'modelo en caché, cargando…';
+        break;
+      case 'descarga':
+        $('mensajeCarga').textContent = 'descargando 2 años de histórico de MeteoGalicia…';
+        break;
+      case 'features':
+        $('mensajeCarga').textContent = `preparando features (${d.dias} días de datos)…`;
+        break;
+      case 'inicio_entrenamiento':
+        viva.persistencia = d.mae_persistencia;
+        $('cargando').style.display = 'none';
+        $('entrenamiento').style.display = 'block';
+        $('fase').textContent = `entrenando con ${d.dias_train} días · evaluando sobre ${d.dias_test} · objetivo a batir: MAE ${d.mae_persistencia} °C`;
+        break;
+      case 'entrenando':
+        viva.arboles.push(d.arboles);
+        viva.mae.push(d.mae);
+        $('barra').style.width = (d.arboles/d.total*100).toFixed(0) + '%';
+        $('fase').textContent = `árbol ${d.arboles}/${d.total} · MAE en test: ${d.mae} °C` +
+          (viva.persistencia !== null && d.mae < viva.persistencia ? ' · ¡ya gana al baseline!' : '');
+        dibujarCurva(viva.arboles, viva.mae, viva.persistencia, 'curvaVivo');
+        break;
+      case 'fin':
+        terminado = true;
+        es.close();
+        pintarResultado(d);
+        break;
+      case 'error':
+        terminado = true;
+        es.close();
+        mostrarError(d.detalle);
+        $('entrenamiento').style.display = 'none';
+        break;
     }
-    $('cargando').style.display='none';
-    $('resultado').style.display='block';
-  }catch(err){ mostrarError(err.message); }
+  };
+
+  es.onerror = () => {
+    if(terminado) return;
+    es.close();
+    $('entrenamiento').style.display = 'none';
+    mostrarError('Se perdió la conexión con la API durante el entrenamiento — vuelve a intentarlo (el plan gratuito de Render a veces tarda en despertar).');
+  };
 }
 
 $('estacion').addEventListener('change', e => e.target.value && predecir(e.target.value));
