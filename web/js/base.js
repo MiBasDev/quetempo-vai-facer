@@ -1,13 +1,20 @@
 const API = location.hostname === 'localhost' ? 'http://localhost:8000' : 'https://quetempo-vai-facer.onrender.com';
 const $ = id => document.getElementById(id);
 
-const nombresFeature = f => f
-  .replace('TA_AVG_1.5m','temp. media').replace('TA_MAX_1.5m','temp. máx.')
-  .replace('TA_MIN_1.5m','temp. mín.').replace('PP_SUM_1.5m','lluvia')
-  .replace('HR_AVG_1.5m','humedad').replace('VV_AVG_2m','viento')
-  .replace('_lag1',' (ayer)').replace('_lag2',' (hace 2 días)').replace('_lag7',' (hace 7 días)')
-  .replace('media_7d','media semanal').replace('sin_anual','estación del año (sen)')
-  .replace('cos_anual','estación del año (cos)');
+const VARS = {'TA_AVG_1.5m':'temp. media','TA_MAX_1.5m':'temp. máx.','TA_MIN_1.5m':'temp. mín.',
+  'PP_SUM_1.5m':'lluvia','HR_AVG_1.5m':'humedad','VV_AVG_2m':'viento'};
+const ESPECIALES = {
+  media_3d:'media 3 días', media_7d:'media semanal', media_14d:'media 2 semanas', media_30d:'media del mes',
+  tend_1d:'cambio desde ayer', tend_3d:'cambio en 3 días', anomalia_30d:'anomalía sobre el mes',
+  amplitud:'amplitud térmica de hoy', sin_anual:'época del año (sen)', cos_anual:'época del año (cos)',
+};
+const nombresFeature = f => {
+  if (ESPECIALES[f]) return ESPECIALES[f];
+  const m = f.match(/^(.*?)(?:_lag(\d+))?$/);
+  const nombre = VARS[m[1]] || m[1];
+  const lag = m[2];
+  return nombre + (!lag ? ' (hoy)' : lag === '1' ? ' (ayer)' : ` (hace ${lag} días)`);
+};
 
 function mostrarError(msg){
   $('error').textContent = msg;

@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>¿Que tempo <b>vai facer</b>?</h1>
-  <p class="sub">predicción de temperatura con ML sobre datos abiertos de MeteoGalicia · gradient boosting vs. baseline de persistencia</p>
+  <p class="sub">predicción de temperatura con ML sobre datos abiertos de MeteoGalicia · regresión + gradient boosting vs. baseline de persistencia</p>
 </header>
 
 <div class="tarjeta">
@@ -24,7 +24,7 @@
 </div>
 
 <div class="tarjeta" id="entrenamiento" style="display:none">
-  <h2>entrenando en directo · MAE en test según nº de árboles del boosting</h2>
+  <h2>entrenando en directo · MAE en test: la recta (0 árboles) y cómo la afinan los árboles</h2>
   <p class="mono" id="fase" style="font-size:.8rem;color:var(--lousa);margin-bottom:.5rem">&nbsp;</p>
   <div style="height:6px;background:#dfe5e5;border-radius:3px;margin-bottom:1rem">
     <div id="barra" style="height:6px;width:0%;background:var(--atlantico);border-radius:3px;transition:width .25s"></div>
@@ -63,7 +63,7 @@
   </div>
 
   <div class="tarjeta">
-    <h2>curva de aprendizaje · MAE en test según nº de árboles del boosting</h2>
+    <h2>curva de aprendizaje · MAE en test: la recta (0 árboles) y cómo la afinan los árboles</h2>
     <svg id="curva" viewBox="0 0 660 200" role="img" aria-label="Error del modelo según el número de árboles"></svg>
     <div class="leyenda">
       <span><i style="background:#4a7c8c"></i>MAE del modelo</span>

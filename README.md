@@ -7,10 +7,24 @@ Predicción de la temperatura media de **mañana** en cualquier estación de **M
 ## Cómo funciona
 
 1. La web pide una estación; la API descarga 2 años de histórico diario (temperatura, lluvia, humedad, viento) de MeteoGalicia.
-2. Ingeniería de features: lags de 1/2/7 días, media móvil semanal y estacionalidad anual (seno/coseno).
-3. Gradient Boosting entrenado por tandas con `warm_start`: cada tanda emite un evento SSE con el MAE en test, y la web pinta la curva de aprendizaje según crece el bosque.
-4. El modelo se compara siempre contra el **baseline de persistencia** ("mañana hará lo mismo que hoy") — en meteorología a 1 día es un baseline durísimo, y la mejora (o no) se muestra honestamente en la UI.
-5. Los modelos se cachean 24 h por estación (`joblib`); la primera petición de una estación tarda ~30-60 s, las siguientes son instantáneas.
+2. Ingeniería de features: las variables **de hoy**, sus valores de los 3 días anteriores, medias móviles (3, 7, 14 y 30 días), tendencias, amplitud térmica, anomalía sobre el mes y estacionalidad anual (seno/coseno).
+3. El modelo predice **cuánto cambiará la temperatura mañana respecto a hoy**, en dos capas: una regresión lineal regularizada (Ridge) da la base y un Gradient Boosting pequeño aprende lo que la recta no capta. Los árboles se entrenan por tandas con `warm_start` y cada tanda emite un evento SSE: la web ve la curva empezar en el error de la recta y bajar con cada tanda.
+4. El modelo se compara siempre contra el **baseline de persistencia** ("mañana hará lo mismo que hoy"), que a 1 día es durísimo de batir.
+5. Los modelos se cachean 24 h por estación (`joblib`).
+
+## Resultados
+
+Validado en 10 estaciones de MeteoGalicia (costa e interior) con split temporal y, además, en 4 bloques de 90 días consecutivos (walk-forward):
+
+| | MAE medio | mejora sobre persistencia | gana en |
+|---|---|---|---|
+| Persistencia ("mañana = hoy") | 1,35 °C | — | — |
+| v1 (Gradient Boosting sobre la temperatura) | 1,83 °C | −36 % | 0 / 10 |
+| **v2 (Ridge + boosting sobre el cambio)** | **1,18 °C** | **+12,8 %** | **10 / 10** |
+
+En los 4 bloques walk-forward la v2 mejora un +9,7 % de media y gana en 40 de 40.
+
+**Qué fallaba en la v1** (y es buena lección): el modelo solo veía días *anteriores* a hoy, mientras que la persistencia usa el dato de hoy, así que jugaba con un día de retraso; y además la predicción de "mañana" se calculaba desde ayer, porque al preparar los datos se descartaba la última fila (la de hoy no tiene "mañana" conocido todavía).
 
 ## Estructura
 

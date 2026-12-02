@@ -11,7 +11,7 @@ VARIABLES = ("TA_AVG_1.5m", "TA_MAX_1.5m", "TA_MIN_1.5m",
 DIAS_HISTORICO = 730
 CADUCIDAD_MODELO_H = 24  # reentrenar si el modelo tiene más de un día
 
-TOTAL_ARBOLES = 300
+TOTAL_ARBOLES = 150  # árboles que corrigen a la recta (v2)
 PASO_ARBOLES = 10  # árboles por tanda: cada tanda emite un evento de progreso
 
 DIR_DATOS = Path("data")
