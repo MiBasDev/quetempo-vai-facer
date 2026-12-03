@@ -15,10 +15,11 @@ Ejecutar:  uvicorn api:app --reload
 from __future__ import annotations
 
 import json
+import logging
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.config import OBJETIVO
 from app.entrenamiento import entrenar_generador
@@ -27,6 +28,17 @@ from app.meteogalicia import cargar_historico, obtener_estaciones
 app = FastAPI(title="¿Que tempo vai facer?")
 app.add_middleware(CORSMiddleware, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
+log = logging.getLogger("quetempo")
+
+# Lo que llega a la web siempre es una frase para personas; la traza, al log.
+ERROR_INESPERADO = "Algo ha fallado de nuestro lado. Inténtalo de nuevo en un momento."
+
+
+@app.exception_handler(Exception)
+async def error_inesperado(_: Request, exc: Exception):
+    log.exception("Error no controlado: %s", exc)
+    return JSONResponse({"detail": ERROR_INESPERADO}, status_code=500,
+                        headers={"Access-Control-Allow-Origin": "*"})
 
 
 @app.get("/")
@@ -49,7 +61,7 @@ def prediccion(id_est: str, forzar: bool = False):
     for evento in entrenar_generador(id_est, forzar):
         if evento["fase"] == "fin":
             return {k: v for k, v in evento.items() if k != "fase"}
-    raise HTTPException(500, "El entrenamiento no llegó a completarse")
+    raise HTTPException(500, ERROR_INESPERADO)
 
 
 @app.get("/entrenar/{id_est}")
@@ -62,7 +74,8 @@ def entrenar_en_vivo(id_est: str, forzar: bool = False):
         except HTTPException as exc:
             yield f"data: {json.dumps({'fase': 'error', 'detalle': exc.detail})}\n\n"
         except Exception as exc:  # noqa: BLE001
-            yield f"data: {json.dumps({'fase': 'error', 'detalle': str(exc)})}\n\n"
+            log.exception("Fallo entrenando %s: %s", id_est, exc)
+            yield f"data: {json.dumps({'fase': 'error', 'detalle': ERROR_INESPERADO})}\n\n"
 
     return StreamingResponse(flujo(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

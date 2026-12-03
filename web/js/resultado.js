@@ -1,5 +1,7 @@
 function pintarResultado(d){
   $('pred').textContent = d.prediccion_manana;
+  $('aviso').textContent = d.aviso || '';
+  $('aviso').style.display = d.aviso ? 'block' : 'none';
   $('hoy').textContent = d.hoy;
   $('fechaBase').textContent = d.fecha_base;
   $('mejora').textContent = (d.mejora_pct>0?'+':'') + d.mejora_pct + '%';

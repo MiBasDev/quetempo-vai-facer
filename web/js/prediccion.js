@@ -8,6 +8,7 @@ function predecir(id, forzar=false){
   $('curvaVivo').innerHTML = '';
 
   const viva = {arboles: [], mae: [], persistencia: null};
+  const otraVez = () => predecir(id, forzar);
   let terminado = false;
   const es = new EventSource(`${API}/entrenar/${id}${forzar?'?forzar=true':''}`);
 
@@ -16,6 +17,9 @@ function predecir(id, forzar=false){
     switch(d.fase){
       case 'cache':
         $('mensajeCarga').textContent = 'modelo en caché, cargando…';
+        break;
+      case 'aviso':
+        $('mensajeCarga').textContent = d.detalle;
         break;
       case 'descarga':
         $('mensajeCarga').textContent = 'descargando 2 años de histórico de MeteoGalicia…';
@@ -45,7 +49,7 @@ function predecir(id, forzar=false){
       case 'error':
         terminado = true;
         es.close();
-        mostrarError(d.detalle);
+        mostrarError(d.detalle, otraVez);
         $('entrenamiento').style.display = 'none';
         break;
     }
@@ -55,6 +59,8 @@ function predecir(id, forzar=false){
     if(terminado) return;
     es.close();
     $('entrenamiento').style.display = 'none';
-    mostrarError('Se perdió la conexión con la API durante el entrenamiento — vuelve a intentarlo (el plan gratuito de Render a veces tarda en despertar).');
+    $('cargando').style.display = 'none';
+    mostrarError('Se ha cortado la conexión con el servidor mientras entrenaba. Suele ser que estaba '
+      + 'despertándose (tarda hasta un minuto) o que MeteoGalicia va lenta: vuelve a intentarlo.', otraVez);
   };
 }

@@ -16,8 +16,46 @@ const nombresFeature = f => {
   return nombre + (!lag ? ' (hoy)' : lag === '1' ? ' (ayer)' : ` (hace ${lag} días)`);
 };
 
-function mostrarError(msg){
-  $('error').textContent = msg;
-  $('error').style.display = 'block';
+// Mensaje para personas (nunca un "500" a pelo) y, si se puede, un botón
+// para volver a intentarlo sin recargar la página.
+const MENSAJE_SIN_SERVIDOR = 'No consigo hablar con el servidor de la app. Si llevaba un rato parado '
+  + 'puede estar despertándose (tarda hasta un minuto): vuelve a intentarlo enseguida.';
+
+function mostrarError(msg, reintentar){
+  const caja = $('error');
+  caja.innerHTML = '';
+  const p = document.createElement('p');
+  p.textContent = msg || 'Algo ha fallado. Vuelve a intentarlo en un momento.';
+  caja.appendChild(p);
+  if(reintentar){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'volver a intentarlo ↻';
+    b.addEventListener('click', () => { caja.style.display = 'none'; reintentar(); });
+    caja.appendChild(b);
+  }
+  caja.style.display = 'block';
   $('cargando').style.display = 'none';
+}
+
+// fetch con tiempo límite: si el servidor no contesta, mejor decirlo que colgarse.
+async function pedir(url, ms = 90000){
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try{
+    const resp = await fetch(url, {signal: ctl.signal});
+    let datos = null;
+    try{ datos = await resp.json(); }catch{}
+    if(!resp.ok){
+      const err = new Error(datos?.detail || MENSAJE_SIN_SERVIDOR);
+      err.humano = true;
+      throw err;
+    }
+    return datos;
+  }catch(err){
+    if(err.humano) throw err;
+    throw new Error(MENSAJE_SIN_SERVIDOR); // red caída, CORS o tiempo agotado
+  }finally{
+    clearTimeout(t);
+  }
 }

@@ -29,7 +29,7 @@ from sklearn.preprocessing import StandardScaler
 
 from app.config import CADUCIDAD_MODELO_H, DIR_MODELOS, OBJETIVO, PASO_ARBOLES, TOTAL_ARBOLES
 from app.features import con_objetivo, preparar
-from app.meteogalicia import cargar_historico, descargar_historico
+from app.meteogalicia import cargar_historico, historico_con_respaldo
 
 VERSION_MODELO = 2  # súbelo si cambia el modelo: invalida los paquetes en caché
 
@@ -38,7 +38,7 @@ def predecir_delta(paquete: dict, X: pd.DataFrame) -> np.ndarray:
     return paquete["recta"].predict(X) + paquete["arboles"].predict(X)
 
 
-def construir_respuesta(id_est: str, paquete: dict) -> dict:
+def construir_respuesta(id_est: str, paquete: dict, aviso: str | None = None) -> dict:
     """Construye el JSON final (predicción de mañana + métricas del paquete)."""
     df = cargar_historico(id_est)
     listo, _ = preparar(df)
@@ -59,6 +59,7 @@ def construir_respuesta(id_est: str, paquete: dict) -> dict:
         "test_fechas": paquete["test_fechas"],
         "test_real": paquete["test_real"],
         "test_pred": paquete["test_pred"],
+        "aviso": aviso,  # p. ej. "MeteoGalicia no responde: uso los datos guardados hace 3 horas"
     }
 
 
@@ -85,7 +86,9 @@ def entrenar_generador(id_est: str, forzar: bool = False):
             return
 
     yield {"fase": "descarga"}
-    df = descargar_historico(id_est)
+    df, aviso = historico_con_respaldo(id_est)
+    if aviso:
+        yield {"fase": "aviso", "detalle": aviso}
     yield {"fase": "features", "dias": int(len(df))}
     listo, features = preparar(df)
     datos = con_objetivo(listo)
@@ -149,4 +152,4 @@ def entrenar_generador(id_est: str, forzar: bool = False):
         "test_pred": [round(float(v), 1) for v in pred_test.iloc[-30:]],
     }
     joblib.dump(paquete, ruta)
-    yield {"fase": "fin", **construir_respuesta(id_est, paquete)}
+    yield {"fase": "fin", **construir_respuesta(id_est, paquete, aviso)}
